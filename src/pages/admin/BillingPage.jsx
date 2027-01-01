@@ -13,7 +13,7 @@ import EmptyState from "../../components/EmptyState";
 import CommentThread from "../../components/CommentThread";
 import { Field, Input, Select } from "../../components/FormField";
 
-const EMPTY_FORM = { tenant: "", type: "rent", billingPeriod: "", amount: "", dueDate: "", paymentMethod: "", reference: "" };
+const EMPTY_FORM = { tenant: "", type: "rent", billingPeriod: "", amount: "", garbage: "", water: "", dueDate: "", paymentMethod: "", reference: "" };
 
 export default function BillingPage() {
   const { actor } = useActor();
@@ -37,6 +37,7 @@ export default function BillingPage() {
   const [payAmount, setPayAmount] = useState("");
   const [payMethod, setPayMethod] = useState("mpesa");
   const [payRef, setPayRef] = useState("");
+  const [payDate, setPayDate] = useState("");
   const [paying, setPaying] = useState(false);
 
   const [detail, setDetail] = useState(null);
@@ -102,14 +103,21 @@ export default function BillingPage() {
   async function handleSubmit(e) {
     e.preventDefault();
     setFormError("");
-    if (!form.tenant || !form.amount || !form.dueDate) {
+    const monthly = form.type === "rent";
+    const items = (monthly
+      ? [["rent", form.amount], ["garbage", form.garbage], ["water", form.water]]
+      : [[form.type, form.amount]]
+    ).filter(([, amount]) => Number(amount) > 0);
+    if (!form.tenant || items.length === 0 || !form.dueDate) {
       setFormError("Tenant, amount, and due date are required.");
       return;
     }
     setSaving(true);
     try {
-      const res = await api.post("/billing", { ...form, amount: Number(form.amount) });
-      setBills((prev) => [res.data, ...prev]);
+      for (const [type, amount] of items) {
+        const res = await api.post("/billing", { ...form, type, amount: Number(amount) });
+        setBills((prev) => [res.data, ...prev]);
+      }
       setFormOpen(false);
     } catch (err) {
       setFormError(err.response?.data?.error || "Something went wrong creating this invoice.");
@@ -123,6 +131,7 @@ export default function BillingPage() {
     setPayAmount(String(bill.amount - bill.paidAmount));
     setPayMethod(bill.paymentMethod || "mpesa");
     setPayRef("");
+    setPayDate(new Date().toLocaleDateString("en-CA"));
   }
 
   async function handlePay(e) {
@@ -132,6 +141,7 @@ export default function BillingPage() {
       const newPaid = (payTarget.paidAmount || 0) + Number(payAmount || 0);
       const res = await api.patch(`/billing/${payTarget._id}`, {
         paidAmount: newPaid,
+        paidDate: payDate || undefined,
         paymentMethod: payMethod,
         reference: payRef || payTarget.reference,
       });
@@ -297,7 +307,7 @@ export default function BillingPage() {
           <div className="grid grid-cols-2 gap-4">
             <Field label="Type">
               <Select value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value })}>
-                <option value="rent">Rent</option>
+                <option value="rent">Monthly (rent, garbage, water)</option>
                 <option value="deposit">Deposit</option>
                 <option value="utility">Utility</option>
                 <option value="penalty">Penalty</option>
@@ -309,13 +319,22 @@ export default function BillingPage() {
             </Field>
           </div>
           <div className="grid grid-cols-2 gap-4">
-            <Field label="Amount (KES)" required>
+            <Field label={form.type === "rent" ? "Rent (KES)" : "Amount (KES)"}>
               <Input type="number" min="0" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} />
             </Field>
             <Field label="Due date" required>
               <Input type="date" value={form.dueDate} onChange={(e) => setForm({ ...form, dueDate: e.target.value })} />
             </Field>
           </div>
+          {form.type === "rent" && (
+            <div className="grid grid-cols-2 gap-4">
+              {["garbage", "water"].map((k) => (
+                <Field key={k} label={k === "water" ? "Water (KES)" : "Garbage (KES)"} hint="Leave blank if none">
+                  <Input type="number" min="0" value={form[k]} onChange={(e) => setForm({ ...form, [k]: e.target.value })} />
+                </Field>
+              ))}
+            </div>
+          )}
           <div className="flex items-center justify-end gap-2 pt-2">
             <Button type="button" variant="ghost" onClick={() => setFormOpen(false)}>
               Cancel
@@ -332,6 +351,9 @@ export default function BillingPage() {
         <form onSubmit={handlePay} className="space-y-4">
           <Field label="Amount received (KES)" required>
             <Input type="number" min="0" value={payAmount} onChange={(e) => setPayAmount(e.target.value)} />
+          </Field>
+          <Field label="Date received">
+            <Input type="date" value={payDate} onChange={(e) => setPayDate(e.target.value)} />
           </Field>
           <Field label="Payment method">
             <Select value={payMethod} onChange={(e) => setPayMethod(e.target.value)}>
