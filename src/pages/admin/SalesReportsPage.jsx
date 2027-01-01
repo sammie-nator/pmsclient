@@ -3,6 +3,7 @@ import { BarChart, Bar, XAxis, YAxis, ResponsiveContainer, Tooltip, CartesianGri
 import { TrendingUp } from "lucide-react";
 import api from "../../lib/api";
 import { formatKES } from "../../lib/format";
+import HouseStatement from "../../components/HouseStatement";
 import PageHeader from "../../components/PageHeader";
 import Panel from "../../components/Panel";
 import StatCard from "../../components/StatCard";
@@ -81,6 +82,8 @@ export default function SalesReportsPage() {
         subtitle="Pick a building, a revenue type, and a period - see what was expected vs. what actually came in."
       />
 
+      <HouseStatement />
+
       <Panel bodyClassName="p-4" className="mb-5">
         <div className="flex flex-wrap items-end gap-3">
           <Field label="Building / property">
@@ -97,6 +100,8 @@ export default function SalesReportsPage() {
             <Select value={type} onChange={(e) => setType(e.target.value)}>
               <option value="all">All types</option>
               <option value="rent">Rent</option>
+              <option value="garbage">Garbage</option>
+              <option value="water">Water</option>
               <option value="deposit">Deposits</option>
               <option value="utility">Utilities</option>
               <option value="penalty">Penalties</option>
