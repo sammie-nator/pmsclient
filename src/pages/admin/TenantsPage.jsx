@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { Plus, Search, Trash2, ArrowRight, Home, UserSearch } from "lucide-react";
+import { Plus, Search, Trash2, ArrowRight, Home } from "lucide-react";
 import api from "../../lib/api";
 import { formatDate } from "../../lib/format";
 import { useActor } from "../../context/ActorContext";
@@ -11,6 +11,7 @@ import Badge from "../../components/Badge";
 import Modal from "../../components/Modal";
 import ConfirmDialog from "../../components/ConfirmDialog";
 import EmptyState from "../../components/EmptyState";
+import HousesView from "../../components/HousesView";
 import { Field, Input, Select } from "../../components/FormField";
 
 const EMPTY_FORM = {
@@ -46,6 +47,7 @@ export default function TenantsPage() {
   const [formError, setFormError] = useState("");
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleting, setDeleting] = useState(false);
+  const [refreshKey, setRefreshKey] = useState(0);
 
   // Only the property list is fetched up front - it's needed for the
   // "assign to property" dropdown when adding a tenant. The tenant list
@@ -101,6 +103,7 @@ export default function TenantsPage() {
       setFormOpen(false);
       api.get("/properties").then((res) => setProperties(res.data)).catch(() => {});
       refreshCurrentSearch();
+      setRefreshKey((k) => k + 1);
     } catch (err) {
       setFormError(err.response?.data?.error || "Something went wrong saving this tenant.");
     } finally {
@@ -115,6 +118,7 @@ export default function TenantsPage() {
       await api.delete(`/tenants/${deleteTarget._id}`);
       setTenants((prev) => prev.filter((t) => t._id !== deleteTarget._id));
       setDeleteTarget(null);
+      setRefreshKey((k) => k + 1);
     } catch (err) {
       setError(err.response?.data?.error || "Could not delete this tenant.");
     } finally {
@@ -127,7 +131,7 @@ export default function TenantsPage() {
       <PageHeader
         eyebrow="People"
         title="Tenants"
-        subtitle="Search by name, phone, or email to pull up a tenant's record."
+        subtitle="Pick a house to see who is in each room, or search for a tenant."
         action={
           <Button onClick={openCreate}>
             <Plus size={15} /> Add tenant
@@ -160,12 +164,20 @@ export default function TenantsPage() {
 
       {error && <p className="mb-4 text-sm text-rose">{error}</p>}
 
-      {!hasSearched && (
-        <EmptyState
-          icon={UserSearch}
-          title="Search to find a tenant"
-          subtitle="Type a name, phone number, or email above - the full tenant list isn't shown by default."
-        />
+      {!hasSearched && <HousesView basePath={basePath} refreshKey={refreshKey} />}
+
+      {hasSearched && (
+        <Button
+          variant="ghost"
+          onClick={() => {
+            setHasSearched(false);
+            setQuery("");
+            setStatusFilter("");
+            setError("");
+          }}
+        >
+          Back to houses
+        </Button>
       )}
 
       {hasSearched && !searching && tenants.length === 0 && !error && (
