@@ -40,6 +40,55 @@ export default function TenantDetailPage() {
   const [deactivateReason, setDeactivateReason] = useState("");
   const [deactivating, setDeactivating] = useState(false);
 
+  const [billForm, setBillForm] = useState(null);
+  const [payForm, setPayForm] = useState(null);
+  const [billSaving, setBillSaving] = useState(false);
+  const [billError, setBillError] = useState("");
+  const [houseFilter, setHouseFilter] = useState(null);
+
+  const today = () => new Date().toLocaleDateString("en-CA");
+  const idOf = (x) => x?._id || x;
+  const balanceOf = (list) => list.reduce((sum, b) => sum + b.amount - (b.paidAmount || 0), 0);
+  const shownBills = houseFilter ? bills.filter((b) => idOf(b.property) === houseFilter.id) : bills;
+
+  async function saveBilling(e, request) {
+    e.preventDefault();
+    setBillSaving(true);
+    setBillError("");
+    try {
+      await request();
+      const res = await api.get("/billing", { params: { tenant: id } });
+      setBills(res.data);
+      setBillForm(null);
+      setPayForm(null);
+    } catch (err) {
+      setBillError(err.response?.data?.error || "Could not save. Check the billing list before trying again.");
+    } finally {
+      setBillSaving(false);
+    }
+  }
+
+  const submitBill = (e) =>
+    saveBilling(e, () =>
+      api.post("/billing", {
+        ...billForm,
+        tenant: id,
+        amount: Number(billForm.amount),
+        billingPeriod: billForm.dueDate.slice(0, 7),
+      })
+    );
+
+  // The server expects the running total paid, not just this payment
+  const submitPayment = (e) =>
+    saveBilling(e, () =>
+      api.patch(`/billing/${payForm.bill._id}`, {
+        paidAmount: (payForm.bill.paidAmount || 0) + Number(payForm.amount),
+        paidDate: payForm.date,
+        paymentMethod: payForm.method,
+        reference: payForm.reference,
+      })
+    );
+
   function load() {
     setLoading(true);
     Promise.all([api.get(`/tenants/${id}`), api.get("/billing", { params: { tenant: id } }), api.get("/properties")])
@@ -279,15 +328,50 @@ export default function TenantDetailPage() {
                     {formatDate(h.startDate)} — {h.endDate ? formatDate(h.endDate) : "present"}
                     {h.monthlyRentAtTime ? ` · ${formatKES(h.monthlyRentAtTime)}/mo` : ""}
                   </p>
+                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                    {!h.endDate && tenant.property && (
+                      <Button
+                        size="sm"
+                        onClick={() => {
+                          setBillError("");
+                          setBillForm({ type: "rent", amount: tenant.property.monthlyRent || "", dueDate: today() });
+                        }}
+                      >
+                        Add bill
+                      </Button>
+                    )}
+                    {h.property && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => {
+                          setHouseFilter({ id: idOf(h.property), name: h.propertyName || h.property.name });
+                          document.getElementById("billing-history")?.scrollIntoView({ behavior: "smooth" });
+                        }}
+                      >
+                        View bills
+                      </Button>
+                    )}
+                    <span className="text-xs text-ink-faint">
+                      Balance: {formatKES(balanceOf(bills.filter((b) => idOf(b.property) === idOf(h.property))))}
+                    </span>
+                  </div>
                 </div>
               ))}
             </div>
           </Panel>
 
+          <div id="billing-history">
           <Panel title="Billing history">
-            {bills.length === 0 && <p className="text-xs text-ink-faint">No invoices for this tenant yet.</p>}
+            {houseFilter && (
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted">
+                <span>{houseFilter.name} · balance {formatKES(balanceOf(shownBills))}</span>
+                <Button variant="ghost" size="sm" onClick={() => setHouseFilter(null)}>Show all bills</Button>
+              </div>
+            )}
+            {shownBills.length === 0 && <p className="text-xs text-ink-faint">No invoices to show.</p>}
             <div className="space-y-2">
-              {bills.map((b) => (
+              {shownBills.map((b) => (
                 <div key={b._id} className="flex items-center justify-between rounded-lg border border-border bg-surface-raised px-3.5 py-2.5 text-sm">
                   <div>
                     <div className="flex items-center gap-2">
@@ -301,6 +385,18 @@ export default function TenantDetailPage() {
                       <p className="font-mono text-ink">{formatKES(b.amount)}</p>
                       <Badge status={b.status} className="mt-1" />
                     </div>
+                    {b.amount > (b.paidAmount || 0) && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => {
+                          setBillError("");
+                          setPayForm({ bill: b, amount: b.amount - (b.paidAmount || 0), date: today(), method: "mpesa", reference: "" });
+                        }}
+                      >
+                        Pay
+                      </Button>
+                    )}
                     {b.paidAmount > 0 && (
                       <button
                         onClick={() => printReceipt(b)}
@@ -316,12 +412,64 @@ export default function TenantDetailPage() {
               ))}
             </div>
           </Panel>
+          </div>
         </div>
 
         <Panel title="Notes & comments">
           <CommentThread comments={tenant.comments || []} onAdd={handleAddComment} />
         </Panel>
       </div>
+
+      <Modal open={!!billForm} onClose={() => setBillForm(null)} title="Add bill" width="max-w-sm">
+        {billForm && (
+          <form onSubmit={submitBill} className="space-y-4">
+            {billError && <p className="text-xs text-rose">{billError}</p>}
+            <Field label="Type">
+              <Select
+                value={billForm.type}
+                onChange={(e) => setBillForm({ ...billForm, type: e.target.value, amount: e.target.value === "rent" ? tenant.property.monthlyRent || "" : "" })}
+              >
+                <option value="rent">Rent</option>
+                <option value="water">Water</option>
+                <option value="garbage">Garbage</option>
+                <option value="other">Other</option>
+              </Select>
+            </Field>
+            <Field label="Amount (KES)" required>
+              <Input type="number" min="1" required value={billForm.amount} onChange={(e) => setBillForm({ ...billForm, amount: e.target.value })} />
+            </Field>
+            <Field label="Due date" required>
+              <Input type="date" required value={billForm.dueDate} onChange={(e) => setBillForm({ ...billForm, dueDate: e.target.value })} />
+            </Field>
+            <Button type="submit" disabled={billSaving}>{billSaving ? "Saving…" : "Add bill"}</Button>
+          </form>
+        )}
+      </Modal>
+
+      <Modal open={!!payForm} onClose={() => setPayForm(null)} title="Record payment" width="max-w-sm">
+        {payForm && (
+          <form onSubmit={submitPayment} className="space-y-4">
+            {billError && <p className="text-xs text-rose">{billError}</p>}
+            <Field label="Amount received (KES)" required>
+              <Input type="number" min="1" max={payForm.bill.amount - (payForm.bill.paidAmount || 0)} required value={payForm.amount} onChange={(e) => setPayForm({ ...payForm, amount: e.target.value })} />
+            </Field>
+            <Field label="Date paid" required>
+              <Input type="date" required value={payForm.date} onChange={(e) => setPayForm({ ...payForm, date: e.target.value })} />
+            </Field>
+            <Field label="Method">
+              <Select value={payForm.method} onChange={(e) => setPayForm({ ...payForm, method: e.target.value })}>
+                <option value="mpesa">M-Pesa</option>
+                <option value="bank">Bank</option>
+                <option value="cash">Cash</option>
+              </Select>
+            </Field>
+            <Field label="Reference">
+              <Input value={payForm.reference} onChange={(e) => setPayForm({ ...payForm, reference: e.target.value })} />
+            </Field>
+            <Button type="submit" disabled={billSaving}>{billSaving ? "Saving…" : "Save payment"}</Button>
+          </form>
+        )}
+      </Modal>
 
       {/* Edit modal */}
       {editForm && (
